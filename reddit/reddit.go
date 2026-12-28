@@ -441,7 +441,9 @@ func DoRequestWithClient(ctx context.Context, client *http.Client, req *http.Req
 // A response is considered an error if it has a status code outside the 200 range.
 // Reddit also sometimes sends errors with 200 codes; we check for those too.
 func CheckResponse(r *http.Response) error {
-	if r.Header.Get(headerRateLimitRemaining) == "0" {
+	// A successful request can consume the last available request. The client
+	// has already recorded the limit for the next call.
+	if (r.StatusCode < 200 || r.StatusCode >= 300) && r.Header.Get(headerRateLimitRemaining) == "0" {
 		err := &RateLimitError{
 			Rate:     parseRate(r),
 			Response: r,
