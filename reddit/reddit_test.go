@@ -239,6 +239,7 @@ func TestClient_Do_RateLimitError(t *testing.T) {
 			w.Header().Set(headerRateLimitRemaining, "0")
 			w.Header().Set(headerRateLimitUsed, "600")
 			w.Header().Set(headerRateLimitReset, "240")
+			fmt.Fprint(w, `{"value":"last response"}`)
 		}
 	})
 
@@ -263,11 +264,33 @@ func TestClient_Do_RateLimitError(t *testing.T) {
 	require.Equal(t, 100, resp.Rate.Used)
 	require.Equal(t, time.Now().Truncate(time.Second).Add(time.Minute*2), resp.Rate.Reset)
 
-	resp, err = client.Do(ctx, req, nil)
+	var body struct{ Value string }
+	resp, err = client.Do(ctx, req, &body)
 	require.Equal(t, 2, counter)
-	require.IsType(t, &RateLimitError{}, err)
+	require.NoError(t, err)
+	require.Equal(t, "last response", body.Value)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, 0, resp.Rate.Remaining)
 	require.Equal(t, 600, resp.Rate.Used)
 	require.Equal(t, time.Now().Truncate(time.Second).Add(time.Minute*4), resp.Rate.Reset)
+
+	// The next request must be rejected locally until the reset.
+	resp, err = client.Do(ctx, req, nil)
+	require.IsType(t, &RateLimitError{}, err)
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	require.Equal(t, 2, counter)
+}
+
+func TestClient_Do_TooManyRequests(t *testing.T) {
+	client, mux := setup(t)
+	mux.HandleFunc("/api/v1/test", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(headerRateLimitRemaining, "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+
+	req, err := client.NewRequest(http.MethodGet, "api/v1/test", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(ctx, req, nil)
+	require.IsType(t, &RateLimitError{}, err)
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 }
